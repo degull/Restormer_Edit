@@ -1,11 +1,47 @@
-.ipynb_checkpoints/
-*.pyc
-*.png
-*.tif
-*.jpg
-*.pth
-*.mat
-*.npy
-.DS_Store
-
+# Checkpoints / Results / Data (large outputs)
+checkpoints/
 data/
+results/
+
+Restormer/**/checkpoints/
+**/checkpoints/
+
+# Python cache, logs
+__pycache__/
+*.log
+*.pth
+*.pt
+
+# 추가 - 특정 Task 폴더별 Checkpoints/Datasets/Results 무시
+Restormer/Dehazing/checkpoints/
+Restormer/Dehazing/Datasets/
+
+Restormer/Desnowing/checkpoints/
+Restormer/Desnowing/Datasets/
+
+Restormer/impulse noise/checkpoints/
+Restormer/impulse noise/Datasets/
+
+Restormer/gaussian blur/checkpoints/
+Restormer/gaussian blur/Datasets/
+
+Restormer/white noise/checkpoints/
+Restormer/white noise/Datasets/
+Restormer/white noise/results/
+
+# E:/restormmer 루트 체크포인트/데이터
+/restormmer/checkpoints/
+/restormmer/Restormer/data
+
+# E:/restormmer Restormer Task별
+/restormmer/Restormer/Dehazing/checkpoints/
+/restormmer/Restormer/Dehazing/Datasets
+/restormmer/Restormer/Desnowing/checkpoints/
+/restormmer/Restormer/Desnowing/Datasets
+/restormmer/Restormer/gaussian blur/checkpoints/
+/restormmer/Restormer/gaussian blur/Datasets
+/restormmer/Restormer/impulse noise/checkpoints/
+/restormmer/Restormer/impulse noise/Datasets
+/restormmer/Restormer/white noise/checkpoints/
+/restormmer/Restormer/white noise/Datasets
+/restormmer/Restormer/white noise/results

@@ -2,24 +2,27 @@
 # Test : Deraining + Deblurring + Denoising + Desnowing + JPEG
 
 import gc
-import torch
-gc.collect()
-torch.cuda.empty_cache()
-
 import os
 import sys
+import random
+import torch
 import torch.nn as nn
 import torch.optim as optim
-from torch.utils.data import Dataset, DataLoader, ConcatDataset
-from torchvision import transforms
+import numpy as np
+import pandas as pd
+
 from PIL import Image
 from tqdm import tqdm
-import pandas as pd
-import numpy as np
+from glob import glob
+from torchvision import transforms
+from torch.utils.data import Dataset, DataLoader, ConcatDataset, Subset, random_split
 from torch.cuda.amp import autocast, GradScaler
 from skimage.metrics import peak_signal_noise_ratio as compute_psnr
 from skimage.metrics import structural_similarity as compute_ssim
 from basicsr.models.archs.restormer_arch import Restormer
+
+gc.collect()
+torch.cuda.empty_cache()
 
 # ---------------------- Dataset Templates ----------------------
 class PairedFolderDataset(Dataset):
@@ -57,82 +60,61 @@ class PairedCSVDataset(Dataset):
         tgt = Image.open(tgt_path).convert("RGB")
         return self.transform(inp), self.transform(tgt)
 
-
+# ---------------------- Main ----------------------
 def main():
-    # ✅ 하이퍼파라미터
     BATCH_SIZE = 2
     EPOCHS = 100
     LR = 2e-4
+    SAMPLE_SIZE = 160  # 균등 샘플 수
     DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    CHECKPOINT_DIR = "checkpoints/train_all_tasks"
+    CHECKPOINT_DIR = "checkpoints/train_all_tasks_equal_160"
     os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
-    # ✅ 이미지 전처리 (크기 고정)
     transform = transforms.Compose([
         transforms.Resize((256, 256)),
         transforms.ToTensor(),
     ])
 
-    # ✅ 데이터셋 로딩
     datasets = []
 
-    rain100h = PairedFolderDataset(
-        input_dir=r"E:\restormmer\Restormer\data\rain100H\train\rain",
-        target_dir=r"E:\restormmer\Restormer\data\rain100H\train\norain",
-        transform=transform
-    )
-    print(f"Rain100H      : {len(rain100h)} samples")
-    datasets.append(rain100h)
+    def limit_dataset(ds, name):
+        if len(ds) > SAMPLE_SIZE:
+            ds, _ = random_split(ds, [SAMPLE_SIZE, len(ds) - SAMPLE_SIZE],
+                                 generator=torch.Generator().manual_seed(42))
+        print(f"{name:<14}: {len(ds)} samples")
+        return ds
 
-    rain100l = PairedFolderDataset(
-        input_dir=r"E:\restormmer\Restormer\data\rain100L\train\rain",
-        target_dir=r"E:\restormmer\Restormer\data\rain100L\train\norain",
-        transform=transform
-    )
-    print(f"Rain100L      : {len(rain100l)} samples")
-    datasets.append(rain100l)
+    rain100h = limit_dataset(PairedFolderDataset(
+        r"E:\restormmer\Restormer\data\rain100H\train\rain",
+        r"E:\restormmer\Restormer\data\rain100H\train\norain", transform), "Rain100H")
 
-    gopro = PairedCSVDataset(
-        csv_path=r"E:\restormmer\Restormer\data\GOPRO_Large\gopro_train_pairs.csv",
-        transform=transform
-    )
-    print(f"GoPro         : {len(gopro)} samples")
-    datasets.append(gopro)
+    rain100l = limit_dataset(PairedFolderDataset(
+        r"E:\restormmer\Restormer\data\rain100L\train\rain",
+        r"E:\restormmer\Restormer\data\rain100L\train\norain", transform), "Rain100L")
 
-    sidd = PairedCSVDataset(
-        csv_path=r"E:\restormmer\Restormer\data\SIDD\sidd_pairs.csv",
-        transform=transform
-    )
-    print(f"SIDD          : {len(sidd)} samples")
-    datasets.append(sidd)
+    gopro = limit_dataset(PairedCSVDataset(
+        r"E:\restormmer\Restormer\data\GOPRO_Large\gopro_train_pairs.csv", transform), "GoPro")
 
-    csd = PairedFolderDataset(
-        input_dir=r"E:\restormmer\Restormer\data\CSD\Train\Snow",
-        target_dir=r"E:\restormmer\Restormer\data\CSD\Train\Gt",
-        transform=transform
-    )
-    print(f"CSD           : {len(csd)} samples")
-    datasets.append(csd)
+    sidd = limit_dataset(PairedCSVDataset(
+        r"E:\restormmer\Restormer\data\SIDD\sidd_pairs.csv", transform), "SIDD")
 
-    bsds = PairedFolderDataset(
-        input_dir=r"E:\restormmer\Restormer\data\BSDS500\images\train",
-        target_dir=r"E:\restormmer\Restormer\data\BSDS500\ground_truth\train",
-        transform=transform
-    )
-    print(f"BSDS500 JPEG  : {len(bsds)} samples")
-    datasets.append(bsds)
+    csd = limit_dataset(PairedFolderDataset(
+        r"E:\restormmer\Restormer\data\CSD\Train\Snow",
+        r"E:\restormmer\Restormer\data\CSD\Train\Gt", transform), "CSD")
 
-    # ✅ 데이터 병합 및 로더 생성
+    bsds = limit_dataset(PairedFolderDataset(
+        r"E:\restormmer\Restormer\data\BSDS500\images\train",
+        r"E:\restormmer\Restormer\data\BSDS500\ground_truth\train", transform), "BSDS500 JPEG")
+
+    datasets = [rain100h, rain100l, gopro, sidd, csd, bsds]
     combined_dataset = ConcatDataset(datasets)
     loader = DataLoader(combined_dataset, batch_size=BATCH_SIZE, shuffle=True, num_workers=4, pin_memory=True)
 
-    # ✅ 모델 및 학습 설정
     model = Restormer().to(DEVICE)
     optimizer = optim.AdamW(model.parameters(), lr=LR)
     criterion = nn.L1Loss()
     scaler = GradScaler()
 
-    # ✅ 학습 루프
     for epoch in range(1, EPOCHS + 1):
         model.train()
         epoch_loss = 0.0
@@ -157,13 +139,12 @@ def main():
             preds.extend(outputs.detach().cpu())
             targets_all.extend(targets.detach().cpu())
 
-        # ✅ PSNR / SSIM 계산
         psnr_list, ssim_list = [], []
         for pred, gt in zip(preds, targets_all):
             pred_np = np.clip(pred.numpy().transpose(1, 2, 0), 0, 1)
             gt_np = np.clip(gt.numpy().transpose(1, 2, 0), 0, 1)
             psnr_list.append(compute_psnr(gt_np, pred_np, data_range=1.0))
-            ssim_list.append(compute_ssim(gt_np, pred_np, multichannel=True, data_range=1.0))
+            ssim_list.append(compute_ssim(gt_np, pred_np, channel_axis=2, win_size=11, data_range=1.0))
 
         avg_psnr = np.mean(psnr_list)
         avg_ssim = np.mean(ssim_list)
@@ -171,20 +152,9 @@ def main():
 
         print(f"[Epoch {epoch}] Loss: {avg_loss:.4f} | PSNR: {avg_psnr:.2f} | SSIM: {avg_ssim:.4f}")
 
-        # ✅ 체크포인트 저장 (파일명에 PSNR, SSIM 포함)
         ckpt_name = f"epoch_{epoch}_ssim{avg_ssim:.4f}_psnr{avg_psnr:.2f}.pth"
-        ckpt_path = os.path.join(CHECKPOINT_DIR, ckpt_name)
-        torch.save(model.state_dict(), ckpt_path)
-        print(f"✅ Saved checkpoint to {ckpt_path}")
-
+        torch.save(model.state_dict(), os.path.join(CHECKPOINT_DIR, ckpt_name))
+        print(f"✅ Saved checkpoint to {os.path.join(CHECKPOINT_DIR, ckpt_name)}")
 
 if __name__ == "__main__":
     main()
-
-
-"""
-PowerShell 실행 예시:
-
-$env:PYTHONPATH = "E:/restormmer/Restormer"
-python E:/restormmer/Restormer/unified/train_all_tasks.py
-"""
